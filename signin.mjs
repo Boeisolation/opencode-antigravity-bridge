@@ -98,8 +98,16 @@ export async function readAccountSignIn(geminiDir, { now = Date.now(), env = pro
   if (env.AGY_BRIDGE_STORED_SIGNIN === "skip") return { state: "unknown" }
   if (ENV_SIGN_INS.some((name) => env[name])) return { state: "unknown" }
   if (!geminiDir) return readStoredSignIn({ now, env, platform })
-  const value = await readAccountValue(geminiDir, { env, platform })
-  return "raw" in value ? parseStored(value.raw, now) : value
+  let value = await readAccountValue(geminiDir, { env, platform })
+  if (!("raw" in value)) return value
+  if (decodeStored(value.raw) == null) {
+    // Retry once in case an agy process is mid-write on the token file.
+    await new Promise(r => setTimeout(r, 250))
+    value = await readAccountValue(geminiDir, { env, platform })
+    if (!("raw" in value)) return value
+    if (decodeStored(value.raw) == null) return { state: "corrupt" }
+  }
+  return parseStored(value.raw, now)
 }
 
 async function readStoredValue({ platform = process.platform, exec = run, env = process.env } = {}) {
@@ -155,6 +163,7 @@ export async function storedEmail(opts) {
 
 export function cannotSignIn(s) {
   if (s?.state === "missing") return "agy isn't signed in"
+  if (s?.state === "corrupt") return "agy's stored sign-in file is damaged"
   if (s?.state === "present" && !s.canRenew && s.expired) return "agy's sign-in has expired"
   return ""
 }

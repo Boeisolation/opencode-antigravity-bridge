@@ -2,6 +2,7 @@
 
 ## 0.10.0
 
+- Report damaged per-account token files (such as trailing bytes from concurrent un-truncated `agy` token refreshes) as needing sign-in after a brief re-read (`readAccountSignIn` / `cannotSignIn` in `signin.mjs`), returning usage `signIn: "expired"` and request `X-Magpie-Sign-In: expired` so Magpie surfaces "Sign in again" instead of silently keeping the failing account.
 - Absorb `agy-cli` 0.1.65–0.1.89 (`4b3af4a5`) parity updates across the bridge and update `NOTICE.md` attribution.
 - Intercept `agy` `Individual quota reached` end-turn banners as retryable 429 rate limits and `Verification Required` notices as non-retryable 403 errors with `agy-acp.log` verification links (`agent-notice.mjs`, `usage.mjs`, `index.mjs`).
 - Compile the Windows `nc.exe` MCP shim (`platform.mjs`), enforce client tool loading (`502 tools_not_loaded`), and retire sessions whose tools failed to load (`tools_unlisted`).

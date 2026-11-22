@@ -203,3 +203,38 @@ test("storedToken reads default and named-account tokens while honoring skip, ke
   assert.equal(await storedToken({ geminiDir: dir, env: { AGY_BRIDGE_STORED_SIGNIN: "skip" } }), null)
   assert.equal(await storedToken({ geminiDir: dir, platform: "win32", env: { AGY_BRIDGE_WSL_DISTRO: "Ubuntu" } }), null)
 })
+
+test("readAccountSignIn flags a damaged token file as corrupt so usage and requests require sign-in", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agy-corrupt-token-"))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const tokenPath = path.join(dir, "antigravity-cli", "antigravity-oauth-token")
+  await fs.mkdir(path.dirname(tokenPath), { recursive: true })
+  const validJson = JSON.stringify({
+    token: {
+      access_token: "a",
+      refresh_token: "r",
+      expiry: new Date(Date.now() + 3600_000).toISOString(),
+    },
+  })
+  await fs.writeFile(tokenPath, validJson + "}")
+
+  const corrupt = await readAccountSignIn(dir, { env: {} })
+  assert.equal(corrupt.state, "corrupt")
+  assert.match(cannotSignIn(corrupt), /damaged/)
+  assert.match(await backgroundBlocked({ dir, env: {} }), /damaged/)
+
+  const reader = createUsageReader(() => "/fake/agy", {
+    env: {},
+    platform: "darwin",
+    spawn: () => {
+      throw new Error("should not spawn")
+    },
+    resolveAccounts: () => [{ name: null, dir }],
+  })
+  const report = await reader()
+  assert.equal(report.signIn, "expired")
+  assert.match(report.error, /damaged/)
+
+  await fs.writeFile(tokenPath, validJson)
+  assert.equal((await readAccountSignIn(dir, { env: {} })).state, "present")
+})
