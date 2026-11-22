@@ -1,12 +1,13 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { v1 as openCodeCompactionPrompt } from "./test/fixtures/opencode-compaction-prompts.mjs"
 
-const here = path.dirname(new URL(import.meta.url).pathname)
+const here = path.dirname(fileURLToPath(import.meta.url))
 const suffix = `-${process.pid}`
 const fakeAgy = path.join(here, `.tmp-fake-agy${suffix}.mjs`)
-const wrapper = path.join(here, `.tmp-agy${suffix}`)
+const wrapper = path.join(here, `.tmp-agy${suffix}${process.platform === "win32" ? ".cmd" : ""}`)
 const logPath = path.join(here, `.tmp-fake-agy-log${suffix}`)
 const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-agy-state-"))
 const originalAutoUpdate = process.env.AGY_CLI_DISABLE_AUTO_UPDATE
@@ -863,8 +864,10 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 })
 `)
 
-fs.writeFileSync(wrapper, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fakeAgy)} "$@"\n`)
-fs.chmodSync(wrapper, 0o755)
+fs.writeFileSync(wrapper, process.platform === "win32"
+  ? `@echo off\r\n"${process.execPath}" "${fakeAgy}" %*\r\n`
+  : `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fakeAgy)} "$@"\n`)
+if (process.platform !== "win32") fs.chmodSync(wrapper, 0o755)
 process.env.AGY_PATH = wrapper
 
 const { default: pluginDefault } = await import(process.env.AGY_BRIDGE_TEST_INDEX || "./index.mjs")
@@ -4535,6 +4538,45 @@ process.env.AGY_BRIDGE_STORED_SIGNIN = "skip"
 }
 
 {
+  const opening = { model, metadata: { user_id: "paseo-summary-orphan" }, stream: true,
+    messages: [{ role: "user", content: "TOOL first completed turn" }], tools: [echoTool] }
+  const firstEvents = (await readSSE(await callFetch(opening))).events
+  const firstCall = toolCall(firstEvents)
+  const firstDone = (await readSSE(await callFetch(continuation(opening, firstEvents, "first result")))).events
+  check("summary fixture completes its first tool turn", firstCall && stopOf(firstDone) === "end_turn")
+  // The summary replays the completed turn, while the live process is now
+  // waiting on a newer call from the next turn. Its old call ID is no longer
+  // registered, but its history is self-consistent.
+  const liveBody = nextTurn(opening, firstDone, "TWOSTEP summary fork")
+  const liveEvents = (await readSSE(await callFetch(liveBody))).events
+  const liveCall = toolCall(liveEvents)
+  check("summary fixture advances to a newer pending call", liveCall && stopOf(liveEvents) === "tool_use" &&
+    liveCall.id !== firstCall?.id)
+  const before = inits().length
+  const summary = { ...liveBody, messages: [
+    opening.messages[0],
+    { role: "assistant", content: [firstCall] },
+    { role: "user", content: [
+      { type: "tool_result", tool_use_id: firstCall.id, content: "first result" },
+      { type: "text", text: "BACKGROUND_SUMMARY: CRITICAL: Respond with TEXT ONLY. Do NOT call any tools. " +
+        "Your task is to create a detailed summary of the conversation so far." },
+    ] },
+  ] }
+  const summaryResponse = await callFetch(summary)
+  const summaryEvents = summaryResponse.status === 200 ? (await readSSE(summaryResponse)).events : []
+  const summaryError = summaryResponse.status === 200
+    ? `inits ${before}->${inits().length}, stop ${stopOf(summaryEvents)}, events ${summaryEvents.length}`
+    : await summaryResponse.text()
+  check("Paseo-style summary with an orphan historical result replays in an isolated fork",
+    summaryResponse.status === 200 && inits().length === before + 1 && stopOf(summaryEvents) === "end_turn", summaryError)
+  const mainDrive = await drive(liveBody, liveEvents, "second result")
+  const mainEvents = mainDrive.events
+  const mainError = `inits ${before}->${inits().length}, stop ${stopOf(mainEvents)}`
+  check("the live owner still accepts its newer pending tool result",
+    stopOf(mainEvents) === "end_turn" && inits().length === before + 1, mainError)
+}
+
+{
   const body = { model, metadata: { user_id: "unknown-tool-result" }, messages: [
     { role: "user", content: "incomplete history" },
     { role: "assistant", content: "there was no tool call" },
@@ -5103,8 +5145,20 @@ for (const compacted of [true, false]) {
   const after = await importPlugin.provider.models()
   check("imported account appears in the model list with the account prefix",
     Object.keys(after).some(id => id.startsWith("imported/")) && Object.keys(after).some(id => !id.includes("/")))
-  const dup = await single.authorize({ name: "imported", source: srcDir })
-  check("repeating an import is refused, never overwritten", dup.type === "failed" && /already exists/.test(dup.error))
+  const keptFile = path.join(importRoot, "imported", "antigravity-cli", "conversations", "kept.pb")
+  fs.mkdirSync(path.dirname(keptFile), { recursive: true })
+  fs.writeFileSync(keptFile, "kept conversation")
+  const resignSource = path.join(srcDir, "resign-token")
+  fs.writeFileSync(resignSource, JSON.stringify({ refresh_token: "SYNTHETIC_RESIGN_FIXTURE_ONLY" }))
+  const dup = await single.authorize({ name: "imported", source: resignSource })
+  check("repeating a single import signs the account in again: only its credential is replaced",
+    dup.type === "success" && fs.readFileSync(keptFile, "utf8") === "kept conversation" &&
+    JSON.parse(fs.readFileSync(path.join(importRoot, "imported", "antigravity-cli", "antigravity-oauth-token"), "utf8")).refresh_token === "SYNTHETIC_RESIGN_FIXTURE_ONLY" &&
+    !JSON.stringify(dup).includes("SYNTHETIC"), JSON.stringify(dup))
+  const badResign = await single.authorize({ name: "imported", source: path.join(srcDir, "missing") })
+  check("a failed sign-in again keeps the previous credential",
+    badResign.type === "failed" &&
+    JSON.parse(fs.readFileSync(path.join(importRoot, "imported", "antigravity-cli", "antigravity-oauth-token"), "utf8")).refresh_token === "SYNTHETIC_RESIGN_FIXTURE_ONLY", JSON.stringify(badResign))
   const manifestFile = path.join(srcDir, "manifest.json")
   fs.writeFileSync(manifestFile, JSON.stringify([{ name: "batch-a", source: srcDir }, { name: "batch-b", source: srcDir }]))
   const batched = await batch.authorize({ manifest: manifestFile })
@@ -5114,6 +5168,14 @@ for (const compacted of [true, false]) {
   fs.writeFileSync(manifestFile, JSON.stringify([{ name: "batch-c", source: srcDir }, { name: "imported", source: srcDir }]))
   const rolled = await batch.authorize({ manifest: manifestFile })
   check("a colliding manifest fails before any write", rolled.type === "failed" && !fs.existsSync(path.join(importRoot, "batch-c")))
+  // A one-entry manifest is still a manifest: no replacement, unlike the
+  // single-account form above.
+  fs.writeFileSync(manifestFile, JSON.stringify([{ name: "imported", source: resignSource }]))
+  const oneEntry = await batch.authorize({ manifest: manifestFile })
+  check("a one-entry manifest never overwrites an existing account",
+    oneEntry.type === "failed" && /already exists/.test(oneEntry.error) &&
+    JSON.parse(fs.readFileSync(path.join(importRoot, "imported", "antigravity-cli", "antigravity-oauth-token"), "utf8")).refresh_token === "SYNTHETIC_RESIGN_FIXTURE_ONLY" &&
+    fs.readFileSync(keptFile, "utf8") === "kept conversation", JSON.stringify(oneEntry))
 
   const ticket = await browserLogin.authorize({ name: "browser-account" })
   check("browser login returns the official authorization URL and a native paste callback",
