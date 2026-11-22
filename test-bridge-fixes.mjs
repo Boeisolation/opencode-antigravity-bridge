@@ -1953,6 +1953,7 @@ test("WP2 glue wires agyRefusal into models()/#setModel/#formatAgentError and po
   const modeFile = path.join(caseRoot, "mode.txt")
   const accOkDir = path.join(accountsDir, "okacc")
   const accBlockedDir = path.join(accountsDir, "blockedacc")
+  const accLicenseDir = path.join(accountsDir, "licenseacc")
   const accVerifyDir = path.join(accountsDir, "verifyacc")
   fs.mkdirSync(convDir, { recursive: true })
   fs.mkdirSync(path.join(accOkDir, "antigravity-cli"), { recursive: true })
@@ -1964,6 +1965,11 @@ test("WP2 glue wires agyRefusal into models()/#setModel/#formatAgentError and po
   fs.writeFileSync(
     path.join(accBlockedDir, "antigravity-cli", "antigravity-oauth-token"),
     JSON.stringify({ token: { access_token: "stale", expiry: "2020-01-01T00:00:00Z" } }),
+  )
+  fs.mkdirSync(path.join(accLicenseDir, "antigravity-cli"), { recursive: true })
+  fs.writeFileSync(
+    path.join(accLicenseDir, "antigravity-cli", "antigravity-oauth-token"),
+    JSON.stringify({ token: { access_token: "license-token", expiry: new Date(Date.now() + 3600_000).toISOString() } }),
   )
   fs.mkdirSync(path.join(accVerifyDir, "antigravity-cli"), { recursive: true })
   fs.writeFileSync(
@@ -2042,13 +2048,13 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
     // 2. License refusal from agy models causes models() to throw refusal reason instead of returning FALLBACK_MODELS.
     fs.writeFileSync(modeFile, "license-refusal")
     await assert.rejects(
-      () => plugin.provider.models({}, { auth: { type: "api", key: "agy:okacc" } }),
+      () => plugin.provider.models({}, { auth: { type: "api", key: "agy:licenseacc" } }),
       err => /valid license of this product|\(#3501\)/i.test(err.message),
     )
 
     // 3. Recovery: when agy models succeeds again, refusal clears and models() returns live catalog.
     fs.writeFileSync(modeFile, "live-catalog")
-    const recoveredModels = await plugin.provider.models({}, { auth: { type: "api", key: "agy:okacc" } })
+    const recoveredModels = await plugin.provider.models({}, { auth: { type: "api", key: "agy:licenseacc" } })
     assert.ok(recoveredModels["gemini-live-9"])
 
     // 4. Verification refusal in #setModel path (fresh account never listed via models()): returns 403 AGY_ERROR_FORBIDDEN with verification link, not 503 empty_model_catalog.

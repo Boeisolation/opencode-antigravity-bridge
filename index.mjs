@@ -448,7 +448,7 @@ async function listingCatalog(agyPath, account) {
   const key = catalogKey(agyPath, account)
   const held = catalogCache.get(key)
   const ttl = configuredTimeout("AGY_BRIDGE_CATALOG_TTL_MS", CATALOG_TTL_MS)
-  if (held && !held.isFallback) {
+  if (held && !held.isFallback && !refusalOf(account.dir)) {
     if (Date.now() - (catalogReadAt.get(key) ?? 0) >= ttl) void refreshCatalog(agyPath, account)
     return held
   }
