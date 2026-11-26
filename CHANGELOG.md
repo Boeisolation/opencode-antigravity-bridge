@@ -11,6 +11,10 @@
 - Pass `--disable-telemetry`, `--include-default-customizations=false`, and `--settings '{"modelProvider":""}'` when supported; isolate conversations and `Proc` instances by `x-magpie-session` / `x-magpie-subagent` with `Request.text()` body fallback; add `documents.mjs` (URL/base64 text decoding and `tool_result` PDF degradation) and `proc.mjs` (Linux zombie lock detection); cloak DeepSeek Harness 0.2.2 Web GUI's browser sentence (`provides` -> `gives`) and update `DSH_HINT` (`cloak.mjs`).
 - Classify empty-catalog and unauthenticated `#setModel` failures as 503/401, raise model catalog probe timeout to 45s, auto-enable `systemPrompt.append` for oversized system prompts when supported, and recognize Claude Code compaction prompts in `compaction.mjs` for fragment staging.
 
+## 0.9.3
+
+- Return agy’s standalone quota and model-capacity warnings as structured 429 and 503 errors. Magpie can try the next routing candidate when the warning arrives before any answer text.
+
 ## 0.9.2
 
 - Sign an existing named account in again from **Add a Google account** or **Import an account** by entering its name (case-insensitive). Only its credential file is replaced, staged in the same folder and renamed over the old one; conversations, settings and logs stay, and any failure keeps the previous credential. Previously an existing folder refused the name, so an account whose Magpie row had been removed could not be added back. Manifest imports still never overwrite.
